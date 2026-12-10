@@ -505,7 +505,7 @@ html, body {
       <div class="export-card" id="exp-odoo-config" style="border-color:var(--tan-dark)"><div><div class="export-title" style="color:var(--dark)">Connexion Odoo</div><div class="export-sub" id="odoo-config-badge">Non configuré</div></div><div class="export-arrow" style="color:var(--tan-dark);font-size:18px">⚙</div></div>
       <div class="export-card" id="exp-pdf"><div><div class="export-title">Résumé PDF</div><div class="export-sub">Imprimable — toutes les pesées</div></div><div class="export-arrow">↓</div></div>
       <div class="export-card" id="exp-xlsx"><div><div class="export-title">Tableur Excel (.xlsx)</div><div class="export-sub">4 onglets : résumé, pesées, levains, bacs</div></div><div class="export-arrow">↓</div></div>
-      <div class="export-card" id="exp-stock-odoo" style="display:none;border-color:#2D6A47"><div><div class="export-title" style="color:#2D6A47">📤 Envoyer les stocks vers Odoo</div><div class="export-sub">Sorties MP + entrées PF — fournée terminée</div></div><div class="export-arrow" style="color:#2D6A47">→</div></div>
+      <div class="export-card" id="exp-stock-odoo" style="display:none;border-color:#2D6A47"><div><div class="export-title" style="color:#2D6A47">📤 Envoyer les stocks vers Odoo</div><div class="export-sub">Sorties de matières premières — fournée terminée</div></div><div class="export-arrow" style="color:#2D6A47">→</div></div>
 
     </div>
     <div class="bottom-bar">
@@ -857,9 +857,20 @@ let bacsMaxParRecette = {};   // {recNom: kg} override du max par recette
 let cuveAjust = {};
 
 // ── 4. FONCTIONS UTILITAIRES ──
+/** Poids cru TOTAL d'un pâton (pâte + inclusions). Ex : pain de 1 kg cuit = 1,15 kg cru,
+ *  graines comprises. */
 function poidsCru(rec, fmt) { 
   const perte = (RECETTES[rec] || {}).perte || PERTE_CUISSON_DEFAUT;
   return fmt.poidsCuit / (1 - perte); 
+}
+/** Somme des ratios d'inclusion d'une recette (ratio = % du poids de PÂTE). */
+function inclRatioOf(rec) {
+  return ((RECETTES[rec] || {}).inclusions || []).reduce((s, inc) => s + inc.ratio, 0);
+}
+/** Poids cru d'un pâton SANS inclusions (la pâte seule, base des cuves).
+ *  pâte + inclusions = poidsCru  =>  pâte = poidsCru / (1 + ratio). */
+function poidsCruPate(rec, fmt) {
+  return poidsCru(rec, fmt) / (1 + inclRatioOf(rec));
 }
 function getParent(rec) { return (RECETTES[rec] || {}).parent || null; }
 
@@ -1494,10 +1505,10 @@ function updateLiveTotals(rec) {
 }
 
 // ── 8. CALCULS DES PESÉES ──
-function getPoidsRec(rec) { let k = 0; (FORMATS[rec] || []).forEach(fmt => { const pc = poidsCru(rec, fmt); CANAUX.forEach(c => { k += (qty[rec] && qty[rec][fmt.nom] ? qty[rec][fmt.nom][c] || 0 : 0) * pc; }); }); return k; }
+function getPoidsRec(rec) { let k = 0; (FORMATS[rec] || []).forEach(fmt => { const pc = poidsCruPate(rec, fmt); CANAUX.forEach(c => { k += (qty[rec] && qty[rec][fmt.nom] ? qty[rec][fmt.nom][c] || 0 : 0) * pc; }); }); return k; }
 
-/** Retourne le poids total de pâte + inclusions pour une recette.
- *  Ex: Graines 10kg pâte + 13% graines = 11.3 kg dans le bac. */
+/** Retourne le poids total de pâte + inclusions pour une recette
+ *  (= somme des pâtons × poidsCru). getPoidsRec() ne renvoie que la pâte. */
 function getPoidsRecTotal(rec) {
   const base = getPoidsRec(rec);
   const inclRatio = (RECETTES[rec] && RECETTES[rec].inclusions || []).reduce((s, inc) => s + inc.ratio, 0);
@@ -2540,7 +2551,7 @@ function exportPDF() {
     (FORMATS[rec]||[]).forEach(fmt=>{
       const t=CANAUX.reduce((s,c)=>s+(qty[rec]&&qty[rec][fmt.nom]?qty[rec][fmt.nom][c]||0:0),0);
       if(!t)return;
-      const kg=t*poidsCru(rec,fmt)*(1+inclR);
+      const kg=t*poidsCru(rec,fmt);
       painsRows.push([rec,fmt.nom,String(t),kg.toFixed(1)]);
       tpN+=t; tkN+=kg;
     });
@@ -2778,7 +2789,7 @@ function exportXLSX() {
       const cols = CANAUX.map(c => qty[rec] && qty[rec][fmt.nom] ? qty[rec][fmt.nom][c] || 0 : 0);
       const tot = cols.reduce((a, b) => a + b, 0);
       if (!tot) return;
-      const pc = poidsCru(rec, fmt) * (1 + inclR) * mult;
+      const pc = poidsCru(rec, fmt) * mult;
       const kg = tot * pc;
       addDataRow(ws1, [rec, fmt.nom, fv, ...cols, tot, pc, kg, ajStr],
         rowIdx % 2 === 0, nCols1, [6], [3, 4, 5, 6, 7, 8]);
@@ -2957,7 +2968,7 @@ function exportXLSX() {
     fmtRows.forEach(([fmtNom, qte], ri) => {
       const fmt = fmts.find(f => f.nom === fmtNom);
       if (!fmt) return;
-      const pUnit = poidsCru(rec, fmt) * (1 + inclR);
+      const pUnit = poidsCru(rec, fmt);
       const vals = ri === 0
         ? [i + 1, isPrio ? '★ Oui' : '', rec, bac.label, fv, fmtNom, qte, qte * pUnit, total]
         : ['', '', '', '', '', fmtNom, qte, qte * pUnit, ''];
@@ -3150,7 +3161,13 @@ document.getElementById('btn-odoo-import-confirm').addEventListener('click', asy
     statusEl.textContent = `${lignes.length} ligne(s) trouvée(s) dans Odoo...`;
 
     const depuisSelection = document.getElementById('screen-selection').classList.contains('active');
-    const { nbImportees: nb, nbSelectionnes } = appliquerCommandesOdoo(lignes, depuisSelection);
+    const { nbImportees: nb, nbSelectionnes, nonReconnues } = appliquerCommandesOdoo(lignes, depuisSelection);
+    // Lignes Odoo qu'on n'a pas su associer à une recette : on les montre, pour ne rien oublier de produire
+    const alerteNonReconnues = () => {
+      if (!nonReconnues.length) return;
+      const liste = nonReconnues.map(n => `• ${n.nom} × ${Math.round(n.qte * 100) / 100} — ${n.raison}`).join('\n');
+      alert(`⚠ ${nonReconnues.length} produit(s) d'Odoo NON importé(s) :\n\n${liste}\n\nÀ saisir à la main si besoin.`);
+    };
 
     localStorage.setItem('fournil_odoo_import_date', dateStr);
     const d = new Date(dateStr + 'T12:00:00');
@@ -3158,14 +3175,17 @@ document.getElementById('btn-odoo-import-confirm').addEventListener('click', asy
     if (nb === 0 && lignes.length > 0) {
       statusEl.textContent = `⚠ ${lignes.length} commande(s) trouvée(s) mais aucune recette correspondante. Vérifiez le mapping produits.`;
       statusEl.style.color = 'var(--red)';
+      alerteNonReconnues();
     } else if (nb === 0) {
       statusEl.textContent = `Aucune commande trouvée pour le ${d.toLocaleDateString('fr-FR')}.`;
       statusEl.style.color = 'var(--tan-dark)';
     } else {
       let msg = `✓ ${nb} quantité(s) importée(s)`;
       if (nbSelectionnes > 0) msg += ` · ${nbSelectionnes} recette(s) ajoutée(s) à la sélection`;
+      if (nonReconnues.length) msg += ` · ⚠ ${nonReconnues.length} produit(s) non reconnu(s)`;
       statusEl.textContent = msg;
-      statusEl.style.color = 'var(--green, #2D6A47)';
+      statusEl.style.color = nonReconnues.length ? 'var(--red)' : 'var(--green, #2D6A47)';
+      alerteNonReconnues();
       setTimeout(() => {
         closeOdooImportModal();
         if (window._odooImportThenStart) {
@@ -3430,7 +3450,7 @@ function getBacPoids(bac, recNom) {
     const fmt = fmts.find(f => f.nom === fmtNom);
     if (fmt) {
       const poidsPate = qte * poidsCru(recNom, fmt); // poidsCru gère la perte spécifique
-      total += poidsPate * (1 + inclRatio);
+      total += poidsPate; // poidsCru = pâte + inclusions
     }
   });
   return total;
@@ -3467,7 +3487,7 @@ function initBacsAuto(recNom) {
     // Utilise poidsCru() pour cohérence avec getBacPoids (perte spécifique par recette)
     const poidsPateUnit = poidsCru(recNom, fmt);
     const inclRatioAuto = ((RECETTES[recNom] || {}).inclusions || []).reduce((s, inc) => s + inc.ratio, 0);
-    const poidsUnit = poidsPateUnit * (1 + inclRatioAuto); // pâte + inclusions
+    const poidsUnit = poidsPateUnit; // poidsCru = pâte + inclusions
     const total = (qty[recNom] && qty[recNom][fmt.nom])
       ? Object.values(qty[recNom][fmt.nom]).reduce((a, b) => a + b, 0)
       : 0;
@@ -3655,7 +3675,7 @@ function buildBacCard(bac, idx, recNom, max) {
   fmtsDispo.forEach(fmt => {
     const poidsPateUnitDisplay = poidsCru(recNom, fmt); // perte spécifique à la recette
     const inclRatioDisplay = ((RECETTES[recNom] || {}).inclusions || []).reduce((s, inc) => s + inc.ratio, 0);
-    const poidsUnit = Math.round(poidsPateUnitDisplay * (1 + inclRatioDisplay) * 1000); // avec inclusions
+    const poidsUnit = Math.round(poidsPateUnitDisplay * 1000); // poidsCru = pâte + inclusions
     const qte = bac.formats[fmt.nom] || 0;
     const row = document.createElement('div');
     row.className = 'bac-fmt-row';
@@ -3737,7 +3757,7 @@ function printFicheBac(recNom, idx) {
     if (!fmt) return;
     const pPateUnit = fmt.poidsCuit / (1 - ((RECETTES[recNom] || {}).perte || 0.12));
     const inclR = ((RECETTES[recNom] || {}).inclusions || []).reduce((s, inc) => s + inc.ratio, 0);
-    const pu = pPateUnit * (1 + inclR);
+    const pu = pPateUnit; // pâte + inclusions
     rows += `<tr><td>${fmtNom}</td><td style="text-align:center;font-size:20px;font-weight:700">${qte}</td><td style="text-align:right">${(qte * pu).toFixed(3)} kg</td></tr>`;
     totalPains += qte;
   });
@@ -3926,7 +3946,7 @@ function printAllFiches() {
         const fmt = fmts.find(f => f.nom === fmtNom);
         if (!fmt) return '';
         const pPate = fmt.poidsCuit / (1 - ((RECETTES[rec] || {}).perte || 0.12));
-        const pTotal = pPate * (1 + inclRatio);
+        const pTotal = pPate; // pâte + inclusions
         const pGrammes = Math.round(pTotal * 1000);
         return `<div class="bac-fmt-row">
           <div class="bac-fmt-left">
@@ -4436,6 +4456,14 @@ function exportMatieresPremières() {
 
 // Lire les commandes Odoo pour une date donnée
 // Retourne un tableau { recetteApp, formatApp, quantite }
+// Bornes d'une journée LOCALE (Paris) converties en UTC : Odoo stocke commitment_date en UTC.
+function odooBornesJourUTC(dateStr) {
+  const pad = n => String(n).padStart(2, '0');
+  const fmt = d => `${d.getUTCFullYear()}-${pad(d.getUTCMonth() + 1)}-${pad(d.getUTCDate())} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}:${pad(d.getUTCSeconds())}`;
+  const [y, m, d] = dateStr.split('-').map(Number);
+  return [fmt(new Date(y, m - 1, d, 0, 0, 0)), fmt(new Date(y, m - 1, d, 23, 59, 59))];
+}
+
 async function importCommandesOdoo(dateStr) {
   const cfg = getOdooConfig();
   if (!cfg) throw new Error('Odoo non configuré');
@@ -4445,15 +4473,10 @@ async function importCommandesOdoo(dateStr) {
   await odooAuthenticate();
 
   const baseUrl = cfg.url.replace(/\/$/, '');
-
-  // Chercher les sale.order avec commitment_date = dateStr et state in ['sale','done']
-  const domaine = [
-    ['state', 'in', ['sale', 'done']],
-    ['commitment_date', '>=', dateStr + ' 00:00:00'],
-    ['commitment_date', '<=', dateStr + ' 23:59:59'],
-  ];
+  const [debutUTC, finUTC] = odooBornesJourUTC(dateStr);
 
   // credentials:'include' nécessaire pour envoyer les cookies de session Odoo
+  // Pas de "limit" : on récupère TOUTES les lignes des commandes confirmées du jour.
   const resp = await fetch(baseUrl + '/web/dataset/call_kw', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'Accept': 'application/json' },
@@ -4465,12 +4488,11 @@ async function importCommandesOdoo(dateStr) {
         method: 'search_read',
         args: [[
           ['order_id.state', 'in', ['sale', 'done']],
-          ['order_id.commitment_date', '>=', dateStr + ' 00:00:00'],
-          ['order_id.commitment_date', '<=', dateStr + ' 23:59:59'],
+          ['order_id.commitment_date', '>=', debutUTC],
+          ['order_id.commitment_date', '<=', finUTC],
         ]],
         kwargs: {
           fields: ['product_id', 'product_uom_qty', 'name'],
-          limit: 200,
           context: {}
         }
       }
@@ -4483,49 +4505,106 @@ async function importCommandesOdoo(dateStr) {
   return data.result || [];
 }
 
+// Normalise un nom de produit pour la comparaison (sans accents, sans code [REF], minuscules)
+function normNomProduitOdoo(nom) {
+  return (nom || '')
+    .replace(/^\s*\[[^\]]*\]\s*/, '')
+    .toLowerCase()
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+// Trouve la recette/format de l'app correspondant à un nom de produit Odoo.
+// Retourne { rec, fmt } ou { erreur: 'aucun' | 'ambigu', candidats }
+function trouverRecetteOdoo(nomProduit, candidats) {
+  const nom = normNomProduitOdoo(nomProduit);
+  if (!nom) return { erreur: 'aucun', candidats: [] };
+
+  // 1. Correspondance exacte
+  const exacts = candidats.filter(c => c.nomApp === nom);
+  if (exacts.length === 1) return { rec: exacts[0].rec, fmt: exacts[0].fmt };
+  if (exacts.length > 1) return { erreur: 'ambigu', candidats: exacts };
+
+  // 2. Le nom Odoo contient le nom de l'app (ex. "Pain Campagne 500g (lot)") → on prend le plus spécifique (le plus long)
+  const contenus = candidats.filter(c => nom.includes(c.nomApp));
+  if (contenus.length) {
+    const maxLen = Math.max(...contenus.map(c => c.nomApp.length));
+    const meilleurs = contenus.filter(c => c.nomApp.length === maxLen);
+    if (meilleurs.length === 1) return { rec: meilleurs[0].rec, fmt: meilleurs[0].fmt };
+    return { erreur: 'ambigu', candidats: meilleurs };
+  }
+
+  // 3. Le nom de l'app contient le nom Odoo (nom Odoo plus court) → accepté seulement s'il n'y a qu'un candidat
+  const plusLongs = candidats.filter(c => c.nomApp.includes(nom));
+  if (plusLongs.length === 1) return { rec: plusLongs[0].rec, fmt: plusLongs[0].fmt };
+  if (plusLongs.length > 1) return { erreur: 'ambigu', candidats: plusLongs };
+
+  return { erreur: 'aucun', candidats: [] };
+}
+
 // Appliquer les commandes Odoo dans qty[]
-// Stratégie : remplacer le canal "Commandes" puis laisser l'utilisateur ajuster
+// Stratégie : remplacer le canal "Commandes" (les quantités de plusieurs commandes pour un même
+// produit sont ADDITIONNÉES), puis laisser l'utilisateur ajuster.
+// Retourne aussi la liste des lignes non reconnues (pour ne rien perdre en silence).
 function appliquerCommandesOdoo(lignes, depuisSelection = false) {
-  let nbImportees = 0;
   let nbSelectionnes = 0;
   const canalCommandes = getCanalOdoo();
 
-  // Chercher dans TOUTES les recettes Firebase (pas seulement orderedRecettes)
-  const toutesRecs = Object.keys(RECETTES);
+  // Candidats : TOUTES les recettes Firebase (pas seulement orderedRecettes)
+  const candidats = [];
+  Object.keys(RECETTES).forEach(rec => {
+    (FORMATS[rec] || []).forEach(fmt => {
+      candidats.push({ rec, fmt: fmt.nom, nomApp: normNomProduitOdoo(`${rec} ${fmt.nom}`) });
+    });
+  });
+
+  const totaux = new Map();        // "rec||fmt" → { rec, fmt, total }
+  const nonReconnues = new Map();  // nom produit Odoo → { nom, qte, raison }
 
   lignes.forEach(ligne => {
-    const nomProduit = (ligne.product_id?.[1] || '').toLowerCase().trim();
-    const qte = Math.round(ligne.product_uom_qty || 0);
+    const nomBrut = ligne.product_id?.[1] || '';
+    const qteBrute = Number(ligne.product_uom_qty) || 0;
+    if (!qteBrute) return;
+
+    const res = trouverRecetteOdoo(nomBrut, candidats);
+    if (res.rec) {
+      const k = res.rec + '||' + res.fmt;
+      if (!totaux.has(k)) totaux.set(k, { rec: res.rec, fmt: res.fmt, total: 0 });
+      totaux.get(k).total += qteBrute;
+    } else {
+      const cle = nomBrut || '(sans nom)';
+      if (!nonReconnues.has(cle)) {
+        nonReconnues.set(cle, {
+          nom: cle, qte: 0,
+          raison: res.erreur === 'ambigu'
+            ? 'plusieurs correspondances (' + res.candidats.map(c => c.rec + ' ' + c.fmt).join(' / ') + ')'
+            : 'aucune recette correspondante'
+        });
+      }
+      nonReconnues.get(cle).qte += qteBrute;
+    }
+  });
+
+  let nbImportees = 0;
+  totaux.forEach(({ rec, fmt, total }) => {
+    const qte = Math.round(total);
     if (!qte) return;
 
-    let bestRec = null, bestFmt = null;
-
-    toutesRecs.forEach(rec => {
-      (FORMATS[rec] || []).forEach(fmt => {
-        const nomApp = `${rec} ${fmt.nom}`.toLowerCase().trim();
-        if (nomProduit === nomApp || nomProduit.includes(nomApp) || nomApp.includes(nomProduit)) {
-          bestRec = rec;
-          bestFmt = fmt.nom;
-        }
-      });
-    });
-
-    if (bestRec && bestFmt) {
-      // Si depuis la sélection et recette pas encore sélectionnée → la sélectionner
-      if (depuisSelection && !selectedRecettes.has(bestRec)) {
-        selectedRecettes.add(bestRec);
-        nbSelectionnes++;
-      }
-
-      // Initialiser qty si nécessaire
-      if (!qty[bestRec]) qty[bestRec] = {};
-      if (!qty[bestRec][bestFmt]) {
-        qty[bestRec][bestFmt] = {};
-        CANAUX.forEach(c => { qty[bestRec][bestFmt][c] = 0; });
-      }
-      qty[bestRec][bestFmt][canalCommandes] = qte;
-      nbImportees++;
+    // Si depuis la sélection et recette pas encore sélectionnée → la sélectionner
+    if (depuisSelection && !selectedRecettes.has(rec)) {
+      selectedRecettes.add(rec);
+      nbSelectionnes++;
     }
+
+    // Initialiser qty si nécessaire
+    if (!qty[rec]) qty[rec] = {};
+    if (!qty[rec][fmt]) {
+      qty[rec][fmt] = {};
+      CANAUX.forEach(c => { qty[rec][fmt][c] = 0; });
+    }
+    qty[rec][fmt][canalCommandes] = qte;
+    nbImportees++;
   });
 
   // Si depuis la sélection, mettre à jour l'UI de sélection
@@ -4533,7 +4612,7 @@ function appliquerCommandesOdoo(lignes, depuisSelection = false) {
     updateSelUI();
   }
 
-  return { nbImportees, nbSelectionnes };
+  return { nbImportees, nbSelectionnes, nonReconnues: [...nonReconnues.values()] };
 }
 
 const ODOO_STORAGE_KEY = 'fournil_odoo_config';
@@ -4757,7 +4836,7 @@ function openStockMPModal() {
   const status = document.getElementById('stock-mp-status');
   status.textContent = '';
 
-  if (!Object.keys(mp).length && !pf.length) {
+  if (!Object.keys(mp).length && !(ENVOYER_PF_ODOO && pf.length)) {
     showToast('Aucune donnée à envoyer — saisie vide ?');
     return;
   }
@@ -4789,7 +4868,7 @@ function openStockMPModal() {
     </table>` : '';
 
   // ── Tableau PF ──
-  const pfHTML = pf.length ? `
+  const pfHTML = (ENVOYER_PF_ODOO && pf.length) ? `
     <div style="font-weight:700;font-size:12px;color:#7a6a5a;text-transform:uppercase;letter-spacing:.5px;margin-bottom:6px">🍞 Produits finis — entrées</div>
     <table style="${styleTable}">
       <thead><tr>
@@ -4816,6 +4895,24 @@ function openStockMPModal() {
   document.getElementById('stock-mp-modal').style.display = 'flex';
 }
 
+// ── Envoi du stock vers Odoo ──
+// ENVOYER_PF_ODOO = false : on n'envoie que les SORTIES de matières premières
+// (les produits finis ne sont pas suivis en stock dans Odoo). Passer à true pour réactiver les entrées PF.
+const ENVOYER_PF_ODOO = false;
+// État du dernier envoi (anti double envoi + reprise après une erreur)
+const STOCK_SENT_KEY = 'fournil_odoo_stock_sent';
+
+function jourLocalISO() {
+  const d = new Date(), pad = n => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+}
+function getStockSentState() {
+  try { return JSON.parse(localStorage.getItem(STOCK_SENT_KEY) || 'null'); } catch (e) { return null; }
+}
+function setStockSentState(st) {
+  try { localStorage.setItem(STOCK_SENT_KEY, JSON.stringify(st)); } catch (e) {}
+}
+
 async function envoyerStockMP() {
   const cfg = getOdooConfig();
   if (!cfg) { showToast('Odoo non configuré'); return; }
@@ -4827,7 +4924,7 @@ async function envoyerStockMP() {
 
   // Lire les valeurs éditées
   const inputsMP = [...document.querySelectorAll('#stock-mp-list input[data-type="mp"]')];
-  const inputsPF = [...document.querySelectorAll('#stock-mp-list input[data-type="pf"]')];
+  const inputsPF = ENVOYER_PF_ODOO ? [...document.querySelectorAll('#stock-mp-list input[data-type="pf"]')] : [];
 
   const movesMP = inputsMP
     .map(inp => ({ ing: inp.dataset.ing, qty: parseFloat(inp.value) || 0 }))
@@ -4837,7 +4934,6 @@ async function envoyerStockMP() {
     .map(inp => ({
       nom: inp.dataset.nom,
       unites: parseFloat(inp.value) || 0,
-      poidsCuit: parseFloat(inp.dataset.poidscuit) || 0,
     }))
     .filter(m => m.unites > 0);
 
@@ -4848,153 +4944,155 @@ async function envoyerStockMP() {
     return;
   }
 
+  // ── Anti double envoi ──
+  const today = jourLocalISO();
+  let st = getStockSentState();
+  if (st && st.date !== today) st = null;               // état d'un autre jour : on repart de zéro
+  if (st && st.complete) {
+    const heure = st.at ? new Date(st.at).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }) : '';
+    const ok = confirm(`Un envoi a déjà été fait aujourd'hui${heure ? ' à ' + heure : ''}.\n\nLe refaire crée des sorties en double dans Odoo (stock faussé).\n\nEnvoyer quand même ?`);
+    if (!ok) { btn.disabled = false; return; }
+    st = null;
+  }
+  const reprise = !!st;   // envoi précédent interrompu : on reprend là où ça s'est arrêté
+  if (!st) st = { date: today, complete: false, at: null, parts: {} };
+  setStockSentState(st);
 
-  const rpc = async (id, model, method, args, kwargs={}) => {
-    const r = await fetch(`${cfg.url}/web/dataset/call_kw`, {
+  const base = cfg.url.replace(/\/$/, '');
+  // Appel Odoo : lève une erreur claire si Odoo répond par une erreur (plus aucune erreur ignorée)
+  const rpc = async (model, method, args, kwargs = {}) => {
+    const r = await fetch(`${base}/web/dataset/call_kw`, {
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ jsonrpc:'2.0', method:'call', id,
+      body: JSON.stringify({ jsonrpc: '2.0', method: 'call', id: Date.now(),
         params: { model, method, args, kwargs } })
     });
-    return r.json();
+    if (!r.ok) throw new Error('HTTP ' + r.status);
+    const j = await r.json();
+    if (j.error) throw new Error(j.error.data?.message || j.error.message || 'Erreur Odoo');
+    return j.result;
+  };
+
+  // Confirme, renseigne les quantités faites (Odoo 17+ : quantity + picked ; Odoo ≤16 : qty_done) et valide
+  const validerPicking = async (pid) => {
+    await rpc('stock.picking', 'action_confirm', [[pid]]);
+    const moves = await rpc('stock.move', 'search_read', [[['picking_id', '=', pid]]],
+      { fields: ['id', 'product_uom_qty', 'state'] });
+    for (const mv of moves.filter(m => !['done', 'cancel'].includes(m.state))) {
+      try {
+        await rpc('stock.move', 'write', [[mv.id], { quantity: mv.product_uom_qty, picked: true }]);
+      } catch (e) {
+        if (!/invalid field|unknown field|champ.*(invalide|inconnu)/i.test(e.message)) throw e;
+        const lines = (await rpc('stock.move', 'read', [[mv.id]], { fields: ['move_line_ids'] }))[0].move_line_ids;
+        if (lines.length) await rpc('stock.move.line', 'write', [lines, { qty_done: mv.product_uom_qty }]);
+      }
+    }
+    const val = await rpc('stock.picking', 'button_validate', [[pid]]);
+    // Odoo peut renvoyer un assistant (transfert immédiat / reliquat) : on le traite
+    if (val && typeof val === 'object' && val.res_model) {
+      const wizardModel = val.res_model;
+      const wizardCtx = val.context || {};
+      const wizId = await rpc(wizardModel, 'create', [{}], { context: wizardCtx });
+      const methode = wizardModel === 'stock.backorder.confirmation' ? 'process_cancel_backorder' : 'process';
+      await rpc(wizardModel, methode, [[wizId]], { context: wizardCtx });
+    }
+    // Contrôle final : le transfert doit vraiment être "fait"
+    const etat = (await rpc('stock.picking', 'read', [[pid]], { fields: ['state'] }))[0]?.state;
+    if (etat !== 'done') throw new Error(`Le transfert Odoo n'a pas pu être validé (état : ${etat}).`);
   };
 
   try {
-    // ── 1. Rechercher tous les produits en une requête ──
-    const tousNoms = [...movesMP.map(m => m.ing), ...movesPF.map(m => m.nom)];
-    status.textContent = 'Recherche des produits...';
-    const searchData = await rpc(1, 'product.product', 'search_read',
-      [[['name', 'in', tousNoms]]], { fields: ['id','name','uom_id'], limit: 200 });
+    status.textContent = reprise ? 'Reprise de l\'envoi interrompu...' : 'Connexion à Odoo...';
+    await odooAuthenticate();   // session fraîche à chaque envoi
+
+    const parts = [];
+    if (movesMP.length) parts.push({ key: 'mp', label: 'sorties MP', from: 'stock', to: 'prod',
+      moves: movesMP.map(m => ({ nom: m.ing, qte: m.qty })) });
+    if (movesPF.length) parts.push({ key: 'pf', label: 'entrées PF', from: 'prod', to: 'stock',
+      moves: movesPF.map(m => ({ nom: m.nom, qte: m.unites })) });
+
+    const aCreer = parts.filter(p => !st.parts[p.key]?.pid);
     const prodMap = {};
-    (searchData.result || []).forEach(p => {
-      prodMap[p.name.trim()] = { id: p.id, uom: p.uom_id?.[0] || 1 };
-    });
-    const nonTrouves = tousNoms.filter(n => !prodMap[n]);
-    if (nonTrouves.length) {
-      status.textContent = `⚠ Produits non trouvés dans Odoo : ${nonTrouves.join(', ')}`;
-      status.style.color = 'var(--red, #c0392b)';
-      btn.disabled = false; return;
+    let locStock, locProd, pickingTypeId;
+
+    if (aCreer.length) {
+      // ── 1. Produits ──
+      status.textContent = 'Recherche des produits...';
+      const noms = [...new Set(aCreer.flatMap(p => p.moves.map(m => m.nom)))];
+      const found = await rpc('product.product', 'search_read', [[['name', 'in', noms]]],
+        { fields: ['id', 'name', 'uom_id'], limit: 500 });
+      found.forEach(p => { prodMap[p.name.trim()] = { id: p.id, uom: p.uom_id?.[0] || 1 }; });
+      const nonTrouves = noms.filter(n => !prodMap[n]);
+      if (nonTrouves.length) throw new Error(`Produits non trouvés dans Odoo : ${nonTrouves.join(', ')}`);
+
+      // ── 2. Emplacements ──
+      status.textContent = 'Récupération des emplacements...';
+      const locs = await rpc('stock.location', 'search_read',
+        [[['complete_name', 'in', ['WH/Stock', 'Virtual Locations/Production']]]],
+        { fields: ['id', 'complete_name'], limit: 10 });
+      locStock = locs.find(l => l.complete_name === 'WH/Stock')?.id;
+      locProd = locs.find(l => l.complete_name === 'Virtual Locations/Production')?.id;
+      if (!locStock || !locProd) throw new Error('Emplacements non trouvés (WH/Stock, Virtual Locations/Production). Contactez votre admin Odoo.');
+
+      // ── 3. Type de transfert interne ──
+      status.textContent = 'Récupération du type de transfert...';
+      const pt = await rpc('stock.picking.type', 'search_read',
+        [[['code', '=', 'internal'], ['warehouse_id.name', '!=', false]]],
+        { fields: ['id', 'name'], limit: 1 });
+      pickingTypeId = pt?.[0]?.id;
+      if (!pickingTypeId) throw new Error('Type de transfert interne non trouvé.');
     }
 
-    // ── 2. Récupérer les emplacements ──
-    status.textContent = 'Récupération des emplacements...';
-    const locData = await rpc(2, 'stock.location', 'search_read',
-      [[['complete_name', 'in', ['WH/Stock', 'Virtual Locations/Production']]]],
-      { fields: ['id','complete_name'], limit: 10 });
-    const locs = locData.result || [];
-    const locStock = locs.find(l => l.complete_name.includes('Stock'))?.id;
-    const locProd  = locs.find(l => l.complete_name.includes('Production'))?.id;
-    if (!locStock || !locProd) {
-      status.textContent = '⚠ Emplacements non trouvés. Contactez votre admin Odoo.';
-      status.style.color = 'var(--red, #c0392b)';
-      btn.disabled = false; return;
-    }
+    // ── 4. Créer puis valider chaque transfert (état sauvegardé à chaque étape) ──
+    for (const part of parts) {
+      let ps = st.parts[part.key];
+      if (ps?.validated) continue;   // déjà fait lors d'une tentative précédente
 
-    // ── 3. Récupérer le picking_type_id "interne" ──
-    // On crée un picking de type "interne" qui regroupe tous les mouvements
-    status.textContent = 'Récupération du type de transfert...';
-    const ptData = await rpc(3, 'stock.picking.type', 'search_read',
-      [[['code', '=', 'internal'], ['warehouse_id.name', '!=', false]]],
-      { fields: ['id','name'], limit: 1 });
-    const pickingTypeId = ptData.result?.[0]?.id;
-    if (!pickingTypeId) {
-      status.textContent = '⚠ Type de transfert interne non trouvé.';
-      status.style.color = 'var(--red, #c0392b)';
-      btn.disabled = false; return;
-    }
-
-    const dateStr = new Date().toISOString().slice(0, 10);
-    const moveLinesMP = movesMP.map(m => [0, 0, {
-      name: `Fournée ${dateStr} — ${m.ing}`,
-      product_id: prodMap[m.ing].id,
-      product_uom_qty: m.qty,
-      product_uom: prodMap[m.ing].uom,
-      location_id: locStock,
-      location_dest_id: locProd,
-    }]);
-    const moveLinesPF = movesPF.map(m => [0, 0, {
-      name: `Fournée ${dateStr} — ${m.nom}`,
-      product_id: prodMap[m.nom].id,
-      product_uom_qty: m.unites,
-      product_uom: prodMap[m.nom].uom,
-      location_id: locProd,
-      location_dest_id: locStock,
-    }]);
-
-    // ── 4. Créer deux pickings distincts (MP et PF) ──
-    // Un picking ne peut avoir qu'un seul couple (location_id, location_dest_id)
-    status.textContent = 'Création des transferts...';
-    const pickingIds = [];
-
-    if (movesMP.length) {
-      const pMP = await rpc(4, 'stock.picking', 'create', [{
-        picking_type_id: pickingTypeId,
-        location_id: locStock,
-        location_dest_id: locProd,
-        origin: `App Fournil — Fournée ${dateStr}`,
-        move_ids: moveLinesMP,
-      }]);
-      if (pMP.error) throw new Error(pMP.error.data?.message || pMP.error.message);
-      pickingIds.push(pMP.result);
-    }
-
-    if (movesPF.length) {
-      const pPF = await rpc(5, 'stock.picking', 'create', [{
-        picking_type_id: pickingTypeId,
-        location_id: locProd,
-        location_dest_id: locStock,
-        origin: `App Fournil — Fournée ${dateStr}`,
-        move_ids: moveLinesPF,
-      }]);
-      if (pPF.error) throw new Error(pPF.error.data?.message || pPF.error.message);
-      pickingIds.push(pPF.result);
-    }
-
-    // ── 5. Confirmer et valider chaque picking ──
-    status.textContent = 'Validation des transferts...';
-    for (const pid of pickingIds) {
-      const conf = await rpc(6, 'stock.picking', 'action_confirm', [[pid]]);
-      if (conf.error) throw new Error(conf.error.data?.message || conf.error.message);
-
-      // Lire les move_ids du picking
-      const pickRead = await rpc(7, 'stock.picking', 'read', [[pid]], { fields: ['move_ids'] });
-      const moveIds = pickRead.result?.[0]?.move_ids || [];
-
-      // Pour chaque move, forcer qty_done sur les move lines (évite le wizard Odoo)
-      if (moveIds.length) {
-        const mvData = await rpc(8, 'stock.move', 'read', [moveIds], { fields: ['move_line_ids', 'product_uom_qty', 'product_uom'] });
-        for (const mv of (mvData.result || [])) {
-          if (mv.move_line_ids.length) {
-            await rpc(9, 'stock.move.line', 'write', [mv.move_line_ids, { qty_done: mv.product_uom_qty }]);
-          }
-        }
+      if (!ps?.pid) {
+        status.textContent = `Création du transfert (${part.label})...`;
+        const lieu = { stock: locStock, prod: locProd };
+        const lignes = part.moves.map(m => [0, 0, {
+          name: `Fournée ${today} — ${m.nom}`,
+          product_id: prodMap[m.nom].id,
+          product_uom_qty: m.qte,
+          product_uom: prodMap[m.nom].uom,
+          location_id: lieu[part.from],
+          location_dest_id: lieu[part.to],
+        }]);
+        const pid = await rpc('stock.picking', 'create', [{
+          picking_type_id: pickingTypeId,
+          location_id: lieu[part.from],
+          location_dest_id: lieu[part.to],
+          origin: `App Fournil — Fournée ${today}`,
+          move_ids: lignes,
+        }]);
+        ps = st.parts[part.key] = { pid, validated: false };
+        setStockSentState(st);
       }
 
-      const val = await rpc(10, 'stock.picking', 'button_validate', [[pid]]);
-      if (val.error) throw new Error(val.error.data?.message || val.error.message);
+      status.textContent = `Validation du transfert (${part.label})...`;
+      await validerPicking(ps.pid);
+      ps.validated = true;
+      setStockSentState(st);
+    }
 
-      // Si button_validate retourne un wizard "Créer un reliquat ?" → répondre "Aucun reliquat"
-      if (val.result && typeof val.result === 'object' && val.result.res_model) {
-        const wizardModel = val.result.res_model;
-        const wizardCtx = val.result.context || {};
-        const wizCreate = await rpc(11, wizardModel, 'create', [{}], { context: wizardCtx });
-        if (wizCreate.result) {
-          await rpc(12, wizardModel, 'process', [[wizCreate.result]]);
-        }
-      }
-      }
+    st.complete = true;
+    st.at = new Date().toISOString();
+    setStockSentState(st);
 
     const nbMP = movesMP.length, nbPF = movesPF.length;
-    status.textContent = `✓ ${nbMP} sortie(s) MP + ${nbPF} entrée(s) PF validées`;
+    status.textContent = `✓ ${nbMP} sortie(s) MP` + (nbPF ? ` + ${nbPF} entrée(s) PF` : '') + ' validée(s)';
     status.style.color = '#2D6A47';
     setTimeout(() => {
       document.getElementById('stock-mp-modal').style.display = 'none';
-      showToast(`✓ Stock mis à jour dans Odoo (${nbMP} MP + ${nbPF} PF)`);
+      showToast(`✓ Stock mis à jour dans Odoo (${nbMP} MP` + (nbPF ? ` + ${nbPF} PF` : '') + ')');
       btn.disabled = false;
     }, 1800);
 
-  } catch(err) {
-    status.textContent = `⚠ Erreur : ${err.message}`;
+  } catch (err) {
+    const avance = Object.values(st.parts).some(p => p.pid);
+    status.textContent = `⚠ Erreur : ${err.message}` +
+      (avance ? ' — Relance l\'envoi : il reprendra là où ça s\'est arrêté, sans doublon.' : '');
     status.style.color = 'var(--red, #c0392b)';
     btn.disabled = false;
   }
