@@ -1706,7 +1706,7 @@ function renderResume() {
   if (cardStock) cardStock.style.display = getOdooConfig() ? 'flex' : 'none';
   let tp = 0, tk = 0;
   orderedRecettes.forEach(r => { tp += getTotalPains(r); tk += getPoidsRecTotal(r); });
-  document.getElementById('big-stats').innerHTML = `<div class="big-stat"><div class="big-stat-val">${tp}</div><div class="big-stat-lbl">Total pains</div></div><div class="big-stat"><div class="big-stat-val">${tk.toFixed(1)}</div><div class="big-stat-lbl">kg pâte crue</div></div>`;
+  document.getElementById('big-stats').innerHTML = `<div class="big-stat"><div class="big-stat-val">${tp}</div><div class="big-stat-lbl">Total pains</div></div><div class="big-stat"><div class="big-stat-val">${tk.toFixed(2)}</div><div class="big-stat-lbl">kg pâte crue</div></div>`;
 
   const rd = document.getElementById('recap-recettes'); rd.innerHTML = '';
   orderedRecettes.forEach(rec => {
@@ -4145,7 +4145,7 @@ function printFicheJournee() {
   orderedRecettes.forEach(r => { tp += getTotalPains(r); tk += getPoidsRecTotal(r); });
   h += `<div class="stats">
     <div class="stat"><div class="stat-val">${tp}</div><div class="stat-lbl">Pains</div></div>
-    <div class="stat"><div class="stat-val">${tk.toFixed(1)} kg</div><div class="stat-lbl">Pâte crue</div></div>
+    <div class="stat"><div class="stat-val">${tk.toFixed(2)} kg</div><div class="stat-lbl">Pâte crue</div></div>
   </div>`;
 
   const recsJ1 = orderedRecettes.filter(r => (fermentation[r] || 'j1') === 'j1');
