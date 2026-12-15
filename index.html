@@ -282,6 +282,10 @@ html, body {
 .saved-item-del { color: var(--tan-dark); font-size: 16px; padding: 4px 8px; }
 .modal-close { width: 100%; padding: 14px; background: var(--paper2); border: none; border-radius: 8px; font-family: 'Raleway', sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; margin-top: 8px; color: var(--dark); }
 
+.cfg-alert { background: #b3261e; color: #fff; padding: 10px 14px; font: 600 12px/1.4 'Raleway', sans-serif; display: flex; gap: 10px; align-items: center; justify-content: space-between; }
+.cfg-alert[hidden] { display: none; }
+.cfg-alert button { background: #fff; color: #b3261e; border: 0; border-radius: 6px; padding: 7px 12px; font: 700 12px 'Raleway', sans-serif; cursor: pointer; flex-shrink: 0; }
+#btn-save-rec:disabled { opacity: 0.45; cursor: not-allowed; }
 .toast { position: fixed; bottom: 90px; left: 50%; transform: translateX(-50%); background: var(--dark); color: var(--paper); padding: 12px 24px; border-radius: 8px; font-size: 12px; z-index: 200; opacity: 0; transition: opacity 0.3s; pointer-events: none; white-space: nowrap; font-family: 'Raleway', sans-serif; font-weight: 600; }
 .toast.show { opacity: 1; }
 .sync-dot { display: inline-block; width: 6px; height: 6px; border-radius: 50%; background: var(--tan); vertical-align: middle; }
@@ -451,6 +455,7 @@ html, body {
     </div>
   </div>
   <div class="progress-bar"><div class="progress-fill" id="progress-fill"></div></div>
+  <div class="cfg-alert" id="cfg-alert" hidden><span>⚠ Recettes non chargées depuis le cloud : ce sont les valeurs par défaut qui s’affichent, pas les vôtres. Ne produisez pas et n’enregistrez pas.</span><button id="btn-cfg-retry">Réessayer</button></div>
 
   <div class="screen active" id="screen-selection">
     <div class="scroll-area">
@@ -702,6 +707,39 @@ async function fbSet(path, data) {
 async function fbGet(path) {
   try { const s = await get(ref(db, path)); return s.val(); } 
   catch(e) { setSyncDot('err'); return null; }
+}
+// Lecture des recettes dans le cloud, avec nouvelles tentatives.
+// Si elle échoue, on le dit clairement et on bloque « Enregistrer au Cloud » :
+// sinon les valeurs par défaut du code écraseraient les vraies recettes.
+let configChargee = false;
+function majAlerteConfig() {
+  const bandeau = document.getElementById('cfg-alert');
+  if (bandeau) bandeau.hidden = configChargee;
+  const btn = document.getElementById('btn-save-rec');
+  if (btn) btn.disabled = !configChargee;
+}
+async function lireConfigCloud() {
+  for (let essai = 1; essai <= 3; essai++) {
+    try {
+      if (!auth.currentUser) { try { await signInAnonymously(auth); } catch (e) { /* on retente la lecture quand même */ } }
+      const snap = await get(ref(db, 'config'));
+      const saved = snap.val();
+      if (saved) {
+        if (saved.recettes) RECETTES = saved.recettes;
+        if (saved.formats) FORMATS = saved.formats;
+        if (saved.levains) LEVAINS = saved.levains;
+      }
+      configChargee = true; // lecture réussie (même si rien n'est encore enregistré)
+      majAlerteConfig(); setSyncDot('ok');
+      return true;
+    } catch (e) {
+      console.error('Lecture des recettes impossible (essai ' + essai + '/3) :', e);
+      if (essai < 3) await new Promise(r => setTimeout(r, 1500 * essai));
+    }
+  }
+  configChargee = false;
+  majAlerteConfig(); setSyncDot('err');
+  return false;
 }
 async function fbRemove(path) {
   try { await remove(ref(db, path)); setSyncDot('ok'); } 
@@ -1032,12 +1070,7 @@ function saveSessionScreen(screenId) {
 // ── 5. INITIALISATION ──
 async function init() {
   try {
-    const saved = await fbGet('config');
-    if (saved) {
-      if (saved.recettes) RECETTES = saved.recettes;
-      if (saved.formats) FORMATS = saved.formats;
-      if (saved.levains) LEVAINS = saved.levains;
-    }
+    await lireConfigCloud();
     // Charger canaux session (override par fournée) ou config globale
     const lastCanaux = await fbGet('session/canaux');
     if (lastCanaux && Array.isArray(lastCanaux) && lastCanaux.length) {
@@ -3252,8 +3285,9 @@ document.getElementById('btn-clear-odoo-config').addEventListener('click', () =>
 });
 document.getElementById('btn-export-produits').addEventListener('click', exportProduitsFinis);
 document.getElementById('btn-export-matieres').addEventListener('click', exportMatieresPremières);
+document.getElementById('btn-cfg-retry').addEventListener('click', () => location.reload());
 document.getElementById('btn-rec-back').addEventListener('click', () => goTo('screen-selection'));
-document.getElementById('btn-save-rec').addEventListener('click', async () => { showToast('Enregistrement…'); const ok = await fbSet('config', { recettes: RECETTES, formats: FORMATS, levains: LEVAINS }); if (ok) { initQty(); renderSelection(); showToast('Recettes enregistrées ✓'); } });
+document.getElementById('btn-save-rec').addEventListener('click', async () => { if (!configChargee) { showToast('Recettes non chargées : enregistrement bloqué'); return; } showToast('Enregistrement…'); const ok = await fbSet('config', { recettes: RECETTES, formats: FORMATS, levains: LEVAINS }); if (ok) { initQty(); renderSelection(); showToast('Recettes enregistrées ✓'); } });
 
 document.getElementById('btn-new-lev').addEventListener('click', () => { const name = prompt('Nom du nouveau levain :'); if (!name || !name.trim()) return; const n = name.trim(); if (LEVAINS[n]) { alert('Ce levain existe déjà.'); return; } LEVAINS[n] = [{ ing: 'Farine', ratio: 1.0 }, { ing: 'Eau', ratio: 0.5 }, { ing: 'Souche', ratio: 0.15 }]; renderEditor(n); showToast(`Levain "${n}" créé ✓`); });
 document.getElementById('btn-new-rec').addEventListener('click', () => { const name = prompt('Nom de la nouvelle recette :'); if (!name || !name.trim()) return; const n = name.trim(); if (RECETTES[n]) { alert('Cette recette existe déjà.'); return; } RECETTES[n] = { ordre: 99, perte: PERTE_CUISSON_DEFAUT, inclusions: [], ingredients: [{ ing: 'Farine', ratio: 1.0 }] }; FORMATS[n] = [{ nom: '500g', poidsCuit: 0.50 }]; renderEditor(n); showToast(`"${n}" créée`); });
